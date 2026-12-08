@@ -48,6 +48,15 @@ async function selectWorkspaceRows(table: string, workspaceId: string) {
 export class CloudAdapter implements DataAdapter {
   mode = 'cloud' as const
 
+  async claimWorkspace(name: string, tagline: string): Promise<string> {
+    const { data, error } = await client().rpc('claim_workspace', {
+      p_name: name,
+      p_tagline: tagline,
+    })
+    if (error) throw new Error(error.message)
+    return data as string
+  }
+
   async load(userId: string): Promise<WorkspaceData> {
     const sb = client()
     const { data: membership, error: membershipError } = await sb
@@ -217,7 +226,7 @@ export class CloudAdapter implements DataAdapter {
   }
 
   async removeStorage(path: string) {
-    if (!path || path.startsWith('demo://')) return
+    if (!path) return
     await client().storage.from(FILE_BUCKET).remove([path])
   }
 

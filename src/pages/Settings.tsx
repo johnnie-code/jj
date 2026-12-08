@@ -12,10 +12,9 @@ import {
   LogOut,
   Monitor,
   Palette,
-  RotateCcw,
+  Trash2,
   ShieldCheck,
   Sparkles,
-  Trash2,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -32,7 +31,6 @@ import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
 import { fileToAvatarDataUrl } from '@/lib/image'
 import { ACCENTS } from '@/lib/constants'
-import { remove } from '@/lib/storage'
 import { cn, relativeTime } from '@/lib/utils'
 import type { Invitation, UserPreferences } from '@/types/models'
 
@@ -57,7 +55,7 @@ const NOTIFICATION_LABELS: { key: keyof UserPreferences['notifications']; label:
 ]
 
 export default function SettingsPage() {
-  const { user, signOut, mode } = useAuth()
+  const { user, signOut } = useAuth()
   const { data, viewer, partner, profileById, refresh } = useWorkspace()
   const actions = useActions()
   const toast = useToast()
@@ -82,7 +80,6 @@ export default function SettingsPage() {
   const [revokeLoading, setRevokeLoading] = useState(false)
 
   const [signOutOpen, setSignOutOpen] = useState(false)
-  const [resetOpen, setResetOpen] = useState(false)
 
   const preferences = viewer?.preferences
   const activeInvitations = (data?.invitations ?? []).filter((invitation) => invitation.status === 'pending')
@@ -189,15 +186,6 @@ export default function SettingsPage() {
         description="Your profile, the workspace, how it looks, and the controls only the two of you have."
       />
 
-      {mode === 'demo' && (
-        <div className="mb-5 flex items-start gap-3 rounded-card border border-warning/20 bg-warning/[0.05] px-4 py-3">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <p className="text-[11px] leading-5 text-sub">
-            <span className="font-medium text-ink">Local demo mode.</span> Changes are stored in this browser only. Configure
-            Supabase to sync the workspace between two real accounts.
-          </p>
-        </div>
-      )}
 
       <div className="grid gap-4 lg:grid-cols-[208px_1fr]">
         <nav className="flex gap-1 overflow-x-auto rounded-card glass p-1.5 no-scrollbar lg:flex-col lg:self-start">
@@ -359,9 +347,7 @@ export default function SettingsPage() {
                 <div className="mt-5 border-t border-white/[0.06] pt-4">
                   <h3 className="text-[11.5px] font-semibold text-ink">Invite the second account</h3>
                   <p className="mt-0.5 text-[10px] text-muted">
-                    {mode === 'demo'
-                      ? 'Demo members already exist. Real invitation tokens require the Supabase backend.'
-                      : 'Create a single-use token, then send the join link to your partner. No public registration exists.'}
+                    Create a single-use token, then send the join link to your partner. No public registration exists.
                   </p>
                   <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                     <Input
@@ -369,7 +355,6 @@ export default function SettingsPage() {
                       onChange={(event) => setInviteEmail(event.target.value)}
                       placeholder="partner@example.com"
                       type="email"
-                      disabled={mode === 'demo'}
                       className="h-9 flex-1 text-[11.5px]"
                     />
                     <Button
@@ -377,7 +362,7 @@ export default function SettingsPage() {
                       variant="secondary"
                       onClick={() => void createInvite()}
                       loading={inviteSaving}
-                      disabled={mode === 'demo' || !inviteEmail.trim()}
+                      disabled={!inviteEmail.trim()}
                     >
                       Create invitation
                     </Button>
@@ -556,9 +541,7 @@ export default function SettingsPage() {
                   <Github className="mx-auto h-5 w-5 text-muted" />
                   <p className="mt-2 text-[11.5px] font-medium text-ink">No account connected.</p>
                   <p className="mx-auto mt-1 max-w-[380px] text-[10px] leading-4 text-muted">
-                    {mode === 'demo'
-                      ? 'GitHub requires the Supabase backend and the github edge function.'
-                      : 'Connect a GitHub account to browse repositories and link them to projects.'}
+                    Connect a GitHub account to browse repositories and link them to projects.
                   </p>
                   <Button size="sm" variant="secondary" className="mt-3" onClick={() => (window.location.href = '/github')} icon={<Github className="h-3 w-3" />}>
                     Open GitHub integration
@@ -600,45 +583,25 @@ export default function SettingsPage() {
                       <p className="text-[10px] uppercase tracking-[0.1em] text-muted">Signed in as</p>
                       <p className="mt-0.5 text-[11.5px] text-ink">{user?.email ?? viewer.email}</p>
                     </div>
-                    <Badge tone="muted">{mode}</Badge>
+                    <Badge tone="muted">Verified</Badge>
                   </div>
                   <div className="flex items-center justify-between rounded-[11px] border border-white/[0.06] bg-white/[0.02] px-3.5 py-2.5">
                     <div>
                       <p className="text-[10px] uppercase tracking-[0.1em] text-muted">Workspace</p>
                       <p className="mt-0.5 text-[11.5px] text-ink">{data.workspace.name}</p>
                     </div>
-                    <span className="text-[9.5px] text-muted">2 seats</span>
+                    <span className="text-[9.5px] text-muted">{data.members.length} of 2 seats</span>
                   </div>
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
                   <Button variant="secondary" icon={<LogOut className="h-3.5 w-3.5" />} onClick={() => setSignOutOpen(true)}>
                     Sign out
                   </Button>
-                  {mode === 'cloud' && (
-                    <Link to="/reset-password">
-                      <Button variant="ghost" icon={<KeyRound className="h-3.5 w-3.5" />}>Change password</Button>
-                    </Link>
-                  )}
+                  <Link to="/reset-password">
+                    <Button variant="ghost" icon={<KeyRound className="h-3.5 w-3.5" />}>Change password</Button>
+                  </Link>
                 </div>
               </div>
-
-              {mode === 'demo' && (
-                <div className="rounded-card border border-warning/20 bg-warning/[0.04] p-5">
-                  <div className="flex items-start gap-3">
-                    <RotateCcw className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-                    <div>
-                      <h2 className="text-[12.5px] font-semibold text-ink">Local demo data</h2>
-                      <p className="mt-1 max-w-[560px] text-[10.5px] leading-5 text-sub">
-                        Everything in demo mode lives in this browser. Resetting restores the original seeded workspace and
-                        clears any local changes.
-                      </p>
-                      <Button size="sm" variant="danger" className="mt-3" icon={<Trash2 className="h-3 w-3" />} onClick={() => setResetOpen(true)}>
-                        Reset demo data
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              )}
 
               <div className="rounded-card glass p-5">
                 <h2 className="text-[12.5px] font-semibold text-ink">Privacy</h2>
@@ -662,19 +625,6 @@ export default function SettingsPage() {
         onConfirm={async () => {
           setSignOutOpen(false)
           await signOut()
-        }}
-      />
-
-      <ConfirmDialog
-        open={resetOpen}
-        onClose={() => setResetOpen(false)}
-        title="Reset all local demo data?"
-        description="This cannot be undone. Messages, tasks, projects and files you created in the demo will be cleared."
-        confirmLabel="Reset demo"
-        onConfirm={async () => {
-          remove('jj.demo.workspace.v1')
-          remove('jj.demo.session.v1')
-          window.location.href = '/login'
         }}
       />
 

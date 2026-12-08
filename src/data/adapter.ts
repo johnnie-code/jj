@@ -16,7 +16,9 @@ export interface PresenceChannel {
 }
 
 export interface DataAdapter {
-  mode: 'cloud' | 'demo'
+  mode: 'cloud'
+  /** Creates the workspace for the first account on a fresh deployment. */
+  claimWorkspace: (name: string, tagline: string) => Promise<string>
   load: (userId: string) => Promise<WorkspaceData>
   insert: (collection: CollectionName, values: Record<string, unknown>) => Promise<Record<string, unknown>>
   update: (

@@ -1,7 +1,6 @@
 import { adapter } from '@/data'
 import type { Repository } from '@/types/models'
 import { uid } from '@/lib/utils'
-import { ConfigError } from '@/data/adapter'
 import type { ActionContext } from './common'
 import { logActivity, notifyPartner } from './common'
 
@@ -78,18 +77,30 @@ export interface GithubRepoDetail {
   contributors: GithubContributor[]
 }
 
-function ensureCloud() {
-  if (adapter.mode === 'demo') {
-    throw new ConfigError(
-      'GitHub needs the Supabase backend. Add your Supabase keys and deploy the github edge function to connect a real account.',
-    )
-  }
+export interface GithubStatus {
+  oauthConfigured: boolean
+  connected: boolean
+  username: string | null
 }
 
 const OAUTH_STATE_KEY = 'jj.github.oauth.state'
 
+export async function githubStatus(): Promise<GithubStatus> {
+  return adapter.invokeGithub<GithubStatus>('status')
+}
+
+/**
+ * Fallback for deployments without a GitHub OAuth app: the member pastes a
+ * personal access token, the edge function verifies it against /user and stores
+ * it server-side in `github_tokens`, which no browser role can read.
+ */
+export async function connectGithubToken(ctx: ActionContext, token: string): Promise<string> {
+  const result = await adapter.invokeGithub<{ username: string }>('token-connect', { token: token.trim() })
+  await ctx.refresh(true)
+  return result.username
+}
+
 export async function startGithubOAuth(): Promise<void> {
-  ensureCloud()
   const redirectUri = `${window.location.origin}/github/callback`
   const result = await adapter.invokeGithub<{ url: string; state?: string }>('oauth-url', { redirectUri })
   if (!result?.url) throw new Error('GitHub did not return an authorization URL.')
@@ -102,7 +113,6 @@ export async function startGithubOAuth(): Promise<void> {
 }
 
 export async function completeGithubOAuth(code: string, state?: string): Promise<void> {
-  ensureCloud()
   const redirectUri = `${window.location.origin}/github/callback`
   let resolvedState = state
   if (!resolvedState) {
@@ -124,18 +134,15 @@ export async function completeGithubOAuth(code: string, state?: string): Promise
 }
 
 export async function listGithubRepos(): Promise<GithubRepoSummary[]> {
-  ensureCloud()
   const result = await adapter.invokeGithub<{ repos: GithubRepoSummary[] }>('repos')
   return result.repos ?? []
 }
 
 export async function fetchGithubRepoDetail(fullName: string): Promise<GithubRepoDetail> {
-  ensureCloud()
   return adapter.invokeGithub<GithubRepoDetail>('repo-detail', { fullName })
 }
 
 export async function disconnectGithub(ctx: ActionContext, connectionId: string | null) {
-  ensureCloud()
   await adapter.invokeGithub('disconnect')
   if (connectionId) await adapter.remove('connections', connectionId)
   await ctx.refresh(true)

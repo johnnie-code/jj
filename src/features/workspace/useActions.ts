@@ -94,6 +94,8 @@ export function useActions() {
         notifications.markNotificationRead(ctx, notification),
       markAllNotificationsRead: () => notifications.markAllNotificationsRead(ctx),
       dismissNotification: (id: string) => notifications.dismissNotification(ctx, id),
+      githubStatus: github.githubStatus,
+      connectGithubToken: (token: string) => github.connectGithubToken(ctx, token),
       startGithubOAuth: github.startGithubOAuth,
       completeGithubOAuth: github.completeGithubOAuth,
       listGithubRepos: github.listGithubRepos,

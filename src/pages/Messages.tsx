@@ -297,7 +297,7 @@ export default function MessagesPage() {
 
         <div className="mt-auto rounded-[13px] border border-white/[0.06] bg-white/[0.02] px-3.5 py-3">
           <p className="text-[10px] leading-4 text-muted">
-            Messages are stored privately and synced in realtime. Only the two members of this workspace can read
+            Messages are stored privately and synced in realtime. Only the members of this workspace can read
             them.
           </p>
         </div>

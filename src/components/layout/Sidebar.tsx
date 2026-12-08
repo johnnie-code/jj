@@ -19,7 +19,7 @@ export function Sidebar({
   onNavigate?: () => void
   mobile?: boolean
 }) {
-  const { data, viewer, partner, partnerOnline, unreadMessages, mode } = useWorkspace()
+  const { data, viewer, partner, partnerOnline, unreadMessages } = useWorkspace()
   const { signOut } = useAuth()
   const navigate = useNavigate()
 
@@ -67,14 +67,9 @@ export function Sidebar({
             <p className="truncate text-[12.5px] font-medium text-ink">{data?.workspace.name ?? 'J&J Studio'}</p>
             <p className="flex items-center gap-1.5 text-[10.5px] text-muted">
               <span className={cn('h-1.5 w-1.5 rounded-full', partnerOnline ? 'bg-success' : 'bg-muted')} />
-              Private · 2 members
+              Private · {data?.members.length ?? 1} of 2 members
             </p>
           </div>
-          {mode === 'demo' && (
-            <span className="rounded-full border border-warning/25 bg-warning/10 px-1.5 py-0.5 text-[8.5px] font-semibold uppercase tracking-wide text-warning">
-              Demo
-            </span>
-          )}
         </div>
       )}
 

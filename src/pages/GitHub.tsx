@@ -12,6 +12,7 @@ import {
   GitCommitHorizontal,
   Github,
   GitPullRequest,
+  KeyRound,
   Link2,
   Loader2,
   Lock,
@@ -31,11 +32,14 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { Input } from '@/components/ui/Field'
 import { Segmented } from '@/components/ui/Controls'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
+import { Modal } from '@/components/ui/Modal'
+import { Textarea } from '@/components/ui/Field'
 import { Markdown } from '@/components/common/Markdown'
 import { useWorkspace } from '@/features/workspace/WorkspaceProvider'
 import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
 import { cn, formatDate, relativeTime } from '@/lib/utils'
+import { isGithubToken } from '@/lib/validation'
 import type { GithubRepoDetail, GithubRepoSummary } from '@/services/github'
 import type { Repository } from '@/types/models'
 
@@ -54,7 +58,7 @@ function Stat({ label, value, icon }: { label: string; value: string | number; i
 }
 
 export default function GitHubPage() {
-  const { data, viewer, partner, profileById, mode } = useWorkspace()
+  const { data, viewer, partner, profileById } = useWorkspace()
   const actions = useActions()
   const toast = useToast()
   const [params, setParams] = useSearchParams()
@@ -72,6 +76,11 @@ export default function GitHubPage() {
   const [removing, setRemoving] = useState<Repository | null>(null)
   const [removingLoading, setRemovingLoading] = useState(false)
   const [adding, setAdding] = useState<string | null>(null)
+  const [oauthConfigured, setOauthConfigured] = useState(false)
+  const [tokenOpen, setTokenOpen] = useState(false)
+  const [tokenValue, setTokenValue] = useState('')
+  const [tokenSaving, setTokenSaving] = useState(false)
+  const [tokenError, setTokenError] = useState<string | null>(null)
 
   const selectedFullName = params.get('repo')
   const selectedLinked = useMemo(
@@ -87,7 +96,7 @@ export default function GitHubPage() {
   const readError = useCallback((error: unknown) => (error instanceof Error ? error.message : 'GitHub request failed.'), [])
 
   const loadRepos = useCallback(async () => {
-    if (!actions || mode === 'demo') return
+    if (!actions) return
     setReposLoading(true)
     setReposError(null)
     try {
@@ -98,7 +107,7 @@ export default function GitHubPage() {
     } finally {
       setReposLoading(false)
     }
-  }, [actions, mode, readError])
+  }, [actions, readError])
 
   useEffect(() => {
     if (connection && repos === null && !reposLoading) void loadRepos()
@@ -150,6 +159,37 @@ export default function GitHubPage() {
     )
   }, [repos, query])
 
+  useEffect(() => {
+    let alive = true
+    void actions
+      ?.githubStatus()
+      .then((status) => {
+        if (alive) setOauthConfigured(status.oauthConfigured)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [actions])
+
+  const saveToken = async () => {
+    if (!actions) return
+    setTokenError(null)
+    setTokenSaving(true)
+    try {
+      const username = await actions.connectGithubToken(tokenValue)
+      setTokenOpen(false)
+      setTokenValue('')
+      toast.success('GitHub connected', `@${username}`)
+      setRepos(null)
+      await loadRepos()
+    } catch (error) {
+      setTokenError(readError(error))
+    } finally {
+      setTokenSaving(false)
+    }
+  }
+
   const connect = async () => {
     if (!actions) return
     setConnecting(true)
@@ -197,7 +237,7 @@ export default function GitHubPage() {
                 Disconnect
               </Button>
             </>
-          ) : mode === 'demo' ? undefined : (
+          ) : (
             <Button variant="primary" icon={<Github className="h-3.5 w-3.5" />} onClick={() => void connect()} loading={connecting}>
               Connect GitHub
             </Button>
@@ -205,22 +245,7 @@ export default function GitHubPage() {
         }
       />
 
-      {mode === 'demo' && (
-        <div className="mb-5 flex items-start gap-3 rounded-card border border-warning/20 bg-warning/[0.055] px-4 py-3.5">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <div>
-            <p className="text-[12px] font-medium text-ink">GitHub is a cloud-only integration.</p>
-            <p className="mt-1 max-w-[700px] text-[11px] leading-5 text-sub">
-              This build is running the local demo adapter, so no live GitHub account can be connected. Set the Supabase
-              environment variables, run the migration, deploy the <code className="font-mono text-[10.5px] text-ink">github</code>{' '}
-              edge function and configure the OAuth app to turn this page on. The demo deliberately does not invent
-              repositories, commits or pull requests.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {mode === 'cloud' && !connection && (
+      {!connection && (
         <div className="mb-5 overflow-hidden rounded-card glass">
           <div className="relative p-6">
             <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-[rgba(var(--accent-rgb),0.13)] blur-[80px]" />
@@ -232,8 +257,9 @@ export default function GitHubPage() {
                 <div>
                   <p className="text-[14px] font-semibold text-ink">Connect your GitHub account</p>
                   <p className="mt-1 max-w-[520px] text-[11.5px] leading-5 text-sub">
-                    Authorise read access to your repositories. The OAuth token is stored server-side in a table only
-                    the edge function can read — it never reaches this browser.
+                    {oauthConfigured
+                      ? 'Authorise read access to your repositories. The token is stored server-side in a table only the edge function can read — it never reaches this browser.'
+                      : 'This deployment has no GitHub OAuth app, so connect with a personal access token instead. It is verified against GitHub and stored server-side, never in this browser.'}
                   </p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[10px] text-muted">
                     <span className="flex items-center gap-1"><Lock className="h-2.5 w-2.5" /> Server-side tokens</span>
@@ -242,9 +268,20 @@ export default function GitHubPage() {
                   </div>
                 </div>
               </div>
-              <Button variant="primary" icon={<Github className="h-3.5 w-3.5" />} onClick={() => void connect()} loading={connecting}>
-                Connect
-              </Button>
+              <div className="flex shrink-0 flex-col gap-2 sm:w-[196px]">
+                {oauthConfigured && (
+                  <Button variant="primary" icon={<Github className="h-3.5 w-3.5" />} onClick={() => void connect()} loading={connecting}>
+                    Connect GitHub
+                  </Button>
+                )}
+                <Button
+                  variant={oauthConfigured ? 'secondary' : 'primary'}
+                  icon={<KeyRound className="h-3.5 w-3.5" />}
+                  onClick={() => setTokenOpen(true)}
+                >
+                  Use a token
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -519,9 +556,7 @@ export default function GitHubPage() {
               <Github className="mx-auto h-6 w-6 text-muted" />
               <p className="mt-3 text-[12px] font-medium text-ink">Nothing to list yet.</p>
               <p className="mx-auto mt-1 max-w-[330px] text-[10.5px] leading-5 text-muted">
-                {mode === 'demo'
-                  ? 'The local demo has no GitHub account. Connect the cloud workspace to browse real repositories.'
-                  : 'Connect your GitHub account to browse the repositories you can access.'}
+                Connect your GitHub account to browse the repositories you can access.
               </p>
             </div>
           )}
@@ -592,6 +627,49 @@ export default function GitHubPage() {
           </div>
         </section>
       </div>
+
+      <Modal
+        open={tokenOpen}
+        onClose={() => {
+          setTokenOpen(false)
+          setTokenError(null)
+        }}
+        title="Connect with a personal access token"
+        description="Create a fine-grained token with read access to the repositories you want to share. It is checked against GitHub, then stored server-side."
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setTokenOpen(false)}>
+              Cancel
+            </Button>
+            <Button variant="primary" loading={tokenSaving} disabled={!isGithubToken(tokenValue)} onClick={() => void saveToken()}>
+              Connect
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <Textarea
+            value={tokenValue}
+            onChange={(event) => setTokenValue(event.target.value)}
+            placeholder="ghp_… or github_pat_…"
+            rows={3}
+            className="font-mono text-[11.5px]"
+          />
+          {tokenError && (
+            <div className="flex items-start gap-2 rounded-[11px] border border-danger/25 bg-danger/[0.08] px-3 py-2.5 text-[11px] leading-5 text-danger">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {tokenError}
+            </div>
+          )}
+          <div className="rounded-[11px] border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 text-[10.5px] leading-5 text-muted">
+            <p className="font-medium text-sub">Where to create one</p>
+            <p className="mt-1">
+              github.com/settings/personal-access-tokens → Fine-grained tokens → Generate new token. Grant
+              <span className="text-sub"> Repository access: read-only</span> for Contents and Metadata.
+            </p>
+          </div>
+        </div>
+      </Modal>
 
       <ConfirmDialog
         open={disconnectOpen}
