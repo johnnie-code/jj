@@ -8,6 +8,13 @@ Monaco-powered code studio, wrapped in a dark, glassy macOS-inspired interface.
 > **Tagline** · Two minds. One workspace.  
 > **Stack** · React 18 · TypeScript · Vite · Tailwind CSS · Framer Motion · Lucide · Monaco · Supabase
 
+**Live demo:** https://maxraphael456-sketch.github.io/jj/  
+**Source:** https://github.com/maxraphael456-sketch/jj
+
+The deployed build runs in local demo mode until Supabase repository
+variables/secrets are configured. Open the link, choose Jules or Jordan, and
+explore the entire product. Demo data never leaves the browser.
+
 ---
 
 ## 1. What is included
@@ -295,11 +302,20 @@ Build command `npm run build`, publish directory `dist`.
 `public/_redirects` contains the SPA fallback.
 
 ### GitHub Pages
-The included workflow (`.github/workflows/deploy.yml`) builds and publishes
-`dist`. Because Pages does not support SPA rewrites, the build also writes a
-`404.html` copy of `index.html` for client-side routes. Set repository
-variables `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` if you want cloud mode
-on Pages.
+The included workflow (`.github/workflows/deploy.yml`) builds and pushes
+`dist` to the `gh-pages` branch, which this repository already uses as its
+Pages source. Because Pages cannot rewrite SPA deep links, the client switches
+to hash routing automatically on `*.github.io` and the workflow builds with a
+relative base (`VITE_BASE=./`), so every route works from a static branch.
+
+Set repository **Variables** `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`
+(Settings → Secrets and variables → Actions → Variables) to enable cloud mode
+on Pages. Manual deploys are possible with:
+
+```bash
+VITE_BASE=./ npm run build
+npx gh-pages -d dist --nojekyll
+```
 
 ### Supabase Auth URLs
 After deploying, add the production URL to
