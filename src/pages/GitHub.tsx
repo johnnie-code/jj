@@ -40,8 +40,15 @@ import { useActions } from '@/features/workspace/useActions'
 import { useToast } from '@/components/ui/Toast'
 import { cn, formatDate, relativeTime } from '@/lib/utils'
 import { isGithubToken } from '@/lib/validation'
+import {
+  buildGithubAccounts,
+  combineAccountRepos,
+  connectedAccounts,
+  ownerForRepo,
+  type AccountRepoList,
+} from '@/lib/githubAccounts'
 import type { GithubRepoDetail, GithubRepoSummary } from '@/services/github'
-import type { Repository } from '@/types/models'
+import type { Profile, Repository } from '@/types/models'
 
 type DetailTab = 'commits' | 'pulls' | 'issues' | 'code' | 'readme'
 
@@ -66,7 +73,21 @@ export default function GitHubPage() {
   const connection = data?.connections.find((entry) => entry.userId === viewer?.id) ?? null
   const linked = data?.repositories ?? []
 
-  const [repos, setRepos] = useState<GithubRepoSummary[] | null>(null)
+  // Each member connects their own account; the workspace reads both.
+  const memberProfiles = useMemo(
+    () =>
+      (data?.members ?? [])
+        .map((member) => profileById(member.userId))
+        .filter((profile): profile is Profile => Boolean(profile)),
+    [data?.members, profileById],
+  )
+  const accounts = useMemo(
+    () => buildGithubAccounts(memberProfiles, data?.connections ?? [], viewer?.id ?? null),
+    [memberProfiles, data?.connections, viewer?.id],
+  )
+  const activeAccounts = useMemo(() => connectedAccounts(accounts), [accounts])
+  const [accountRepos, setAccountRepos] = useState<AccountRepoList[]>([])
+  const [accountFilter, setAccountFilter] = useState<string | null>(null)
   const [reposLoading, setReposLoading] = useState(false)
   const [reposError, setReposError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -96,22 +117,33 @@ export default function GitHubPage() {
   const readError = useCallback((error: unknown) => (error instanceof Error ? error.message : 'GitHub request failed.'), [])
 
   const loadRepos = useCallback(async () => {
-    if (!actions) return
+    if (!actions || activeAccounts.length === 0) return
     setReposLoading(true)
     setReposError(null)
-    try {
-      const list = await actions.listGithubRepos()
-      setRepos(list.sort((a, b) => (b.pushedAt ?? '').localeCompare(a.pushedAt ?? '')))
-    } catch (error) {
-      setReposError(readError(error))
-    } finally {
-      setReposLoading(false)
+    const results = await Promise.all(
+      activeAccounts.map(async (account) => {
+        try {
+          const list = await actions.listGithubRepos(account.userId)
+          return { ownerId: account.userId, username: account.username ?? account.displayName, repos: list }
+        } catch (error) {
+          return { ownerId: account.userId, username: account.username ?? account.displayName, repos: [], error: readError(error) }
+        }
+      }),
+    )
+    const loaded = results.filter((entry) => !('error' in entry))
+    setAccountRepos(loaded.map(({ ownerId, username, repos }) => ({ ownerId, username, repos })))
+    if (loaded.length === 0) {
+      setReposError((results[0] as { error?: string }).error ?? 'GitHub request failed.')
     }
-  }, [actions, readError])
+    setReposLoading(false)
+  }, [actions, activeAccounts, readError])
 
   useEffect(() => {
-    if (connection && repos === null && !reposLoading) void loadRepos()
-  }, [connection, repos, reposLoading, loadRepos])
+    if (activeAccounts.length > 0 && accountRepos.length === 0 && !reposLoading) void loadRepos()
+  }, [activeAccounts, accountRepos, reposLoading, loadRepos])
+
+  const repos = useMemo(() => combineAccountRepos(accountRepos, accountFilter), [accountRepos, accountFilter])
+  const reposLoaded = accountRepos.length > 0
 
   const loadDetail = useCallback(
     async (fullName: string) => {
@@ -119,7 +151,8 @@ export default function GitHubPage() {
       setDetailLoading(true)
       setDetailError(null)
       try {
-        const next = await actions.fetchGithubRepoDetail(fullName)
+        const ownerId = ownerForRepo(accountRepos, fullName) ?? activeAccounts[0]?.userId
+        const next = await actions.fetchGithubRepoDetail(fullName, ownerId)
         setDetail(next)
       } catch (error) {
         setDetail(null)
@@ -128,16 +161,16 @@ export default function GitHubPage() {
         setDetailLoading(false)
       }
     },
-    [actions, readError],
+    [actions, accountRepos, activeAccounts, readError],
   )
 
   useEffect(() => {
-    if (!selectedFullName || !connection) {
+    if (!selectedFullName || activeAccounts.length === 0) {
       setDetail(null)
       return
     }
     void loadDetail(selectedFullName)
-  }, [selectedFullName, connection, loadDetail])
+  }, [selectedFullName, activeAccounts, loadDetail])
 
   const selectRepo = (fullName: string) => {
     const copy = new URLSearchParams(params)
@@ -148,11 +181,10 @@ export default function GitHubPage() {
   }
 
   const filtered = useMemo(() => {
-    if (!repos) return []
     if (!query.trim()) return repos
     const q = query.toLowerCase()
     return repos.filter(
-      (repo) =>
+      ({ repo }) =>
         repo.fullName.toLowerCase().includes(q) ||
         (repo.description ?? '').toLowerCase().includes(q) ||
         (repo.language ?? '').toLowerCase().includes(q),
@@ -181,7 +213,7 @@ export default function GitHubPage() {
       setTokenOpen(false)
       setTokenValue('')
       toast.success('GitHub connected', `@${username}`)
-      setRepos(null)
+      setAccountRepos([])
       await loadRepos()
     } catch (error) {
       setTokenError(readError(error))
@@ -223,7 +255,7 @@ export default function GitHubPage() {
         title="Real code, beside the work."
         description="Connect your GitHub account to see live repository data, commits, pull requests and issues. Nothing here is mocked."
         actions={
-          connection ? (
+          activeAccounts.length > 0 ? (
             <>
               <Button
                 variant="secondary"
@@ -233,9 +265,11 @@ export default function GitHubPage() {
               >
                 Refresh
               </Button>
-              <Button variant="ghost" icon={<Unlink className="h-3.5 w-3.5" />} onClick={() => setDisconnectOpen(true)}>
-                Disconnect
-              </Button>
+              {connection && (
+                <Button variant="ghost" icon={<Unlink className="h-3.5 w-3.5" />} onClick={() => setDisconnectOpen(true)}>
+                  Disconnect
+                </Button>
+              )}
             </>
           ) : (
             <Button variant="primary" icon={<Github className="h-3.5 w-3.5" />} onClick={() => void connect()} loading={connecting}>
@@ -245,7 +279,7 @@ export default function GitHubPage() {
         }
       />
 
-      {!connection && (
+      {activeAccounts.length === 0 && (
         <div className="mb-5 overflow-hidden rounded-card glass">
           <div className="relative p-6">
             <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-[rgba(var(--accent-rgb),0.13)] blur-[80px]" />
@@ -287,17 +321,59 @@ export default function GitHubPage() {
         </div>
       )}
 
-      {connection && (
-        <div className="mb-5 grid gap-3 lg:grid-cols-[1.3fr_1fr]">
-          <div className="flex items-center gap-3 rounded-card glass p-4">
-            <Avatar src={connection.avatarUrl} name={connection.githubUsername} size={38} />
-            <div className="min-w-0 flex-1">
-              <p className="text-[12.5px] font-medium text-ink">@{connection.githubUsername}</p>
-              <p className="mt-0.5 truncate text-[10px] text-muted">
-                Connected {relativeTime(connection.connectedAt)} · scopes {connection.scopes.join(', ') || 'default'}
+      {data && (
+        <div className="mb-5 grid gap-3 lg:grid-cols-[1.55fr_1fr]">
+          <div className="overflow-hidden rounded-card glass">
+            <div className="flex items-center justify-between border-b border-white/[0.055] px-4 py-2.5">
+              <p className="text-[10px] uppercase tracking-[0.1em] text-muted">GitHub accounts</p>
+              <p className="text-[9.5px] text-muted">
+                {activeAccounts.length} of {accounts.length} connected
               </p>
             </div>
-            <Badge tone="success" dot>Connected</Badge>
+            <div className="divide-y divide-white/[0.045]">
+              {accounts.map((account) => {
+                const profile = profileById(account.userId)
+                return (
+                  <div key={account.userId} className="flex items-center gap-3 px-4 py-3">
+                    <Avatar src={account.avatarUrl} name={account.username ?? account.displayName} size={34} />
+                    <div className="min-w-0 flex-1">
+                      <p className="flex items-center gap-1.5 truncate text-[11.5px] font-medium text-ink">
+                        {profile?.displayName ?? account.displayName}
+                        {account.isViewer && <span className="text-[9.5px] font-normal text-muted">(you)</span>}
+                      </p>
+                      <p className="mt-0.5 truncate text-[9.5px] text-muted">
+                        {account.connected
+                          ? `@${account.username} · connected ${account.connectedAt ? relativeTime(account.connectedAt) : 'just now'}`
+                          : account.isViewer
+                            ? 'Your account is not connected yet.'
+                            : 'Has not connected a GitHub account yet.'}
+                      </p>
+                    </div>
+                    {account.connected ? (
+                      <Badge tone="success" dot>Connected</Badge>
+                    ) : account.isViewer ? (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {oauthConfigured && (
+                          <Button size="sm" variant="secondary" onClick={() => void connect()} loading={connecting}>
+                            Connect
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" icon={<KeyRound className="h-3 w-3" />} onClick={() => setTokenOpen(true)}>
+                          Token
+                        </Button>
+                      </div>
+                    ) : (
+                      <Badge tone="muted">Not connected</Badge>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            {activeAccounts.length > 0 && (
+              <p className="border-t border-white/[0.055] px-4 py-2 text-[9.5px] leading-4 text-muted">
+                Each account is read with its own token. Repositories from both appear below.
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-3 rounded-card glass px-4 py-3">
             <div className="flex-1">
@@ -313,7 +389,7 @@ export default function GitHubPage() {
         </div>
       )}
 
-      {connection && selectedFullName && (
+      {activeAccounts.length > 0 && selectedFullName && (
         <section className="mb-5 overflow-hidden rounded-card glass">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.065] px-5 py-4">
             <div className="min-w-0">
@@ -481,17 +557,36 @@ export default function GitHubPage() {
 
       <div className="grid gap-5 xl:grid-cols-[1.35fr_1fr]">
         <section>
-          <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-[13px] font-semibold text-ink">Your repositories</h2>
+              <h2 className="text-[13px] font-semibold text-ink">Repositories</h2>
               <p className="mt-0.5 text-[10.5px] text-muted">
-                {connection ? 'Read live from your connected GitHub account.' : 'Available after you connect GitHub.'}
+                {activeAccounts.length > 0
+                  ? `Read live from ${activeAccounts.map((account) => `@${account.username}`).join(' and ')}.`
+                  : 'Available after a GitHub account is connected.'}
               </p>
             </div>
-            {connection && repos && <span className="text-[10px] text-muted">{repos.length} repos</span>}
+            <div className="flex items-center gap-2">
+              {activeAccounts.length > 1 && (
+                <Segmented
+                  value={accountFilter ?? 'all'}
+                  onChange={(value) => setAccountFilter(value === 'all' ? null : value)}
+                  size="sm"
+                  layoutId="github-account-filter"
+                  options={[
+                    { value: 'all', label: 'All accounts' },
+                    ...activeAccounts.map((account) => ({
+                      value: account.userId,
+                      label: `@${account.username}`,
+                    })),
+                  ]}
+                />
+              )}
+              {reposLoaded && <span className="text-[10px] text-muted">{repos.length} repos</span>}
+            </div>
           </div>
 
-          {connection ? (
+          {reposLoaded ? (
             <div className="rounded-card glass">
               <div className="border-b border-white/[0.055] p-2.5">
                 <div className="relative">
@@ -499,7 +594,7 @@ export default function GitHubPage() {
                   <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter repositories" className="h-8 pl-8 text-[11.5px]" />
                 </div>
               </div>
-              {reposLoading && !repos ? (
+              {reposLoading && !reposLoaded ? (
                 <div className="space-y-2 p-3">
                   {[0, 1, 2, 3].map((index) => <div key={index} className="skeleton h-14 w-full" />)}
                 </div>
@@ -514,11 +609,11 @@ export default function GitHubPage() {
                 </div>
               ) : filtered.length === 0 ? (
                 <p className="px-5 py-10 text-center text-[11px] text-muted">
-                  {repos && repos.length > 0 ? 'No repositories match that filter.' : 'No repositories are visible to this connection.'}
+                  {repos.length > 0 ? 'No repositories match that filter.' : 'No repositories are visible to these accounts.'}
                 </p>
               ) : (
                 <div className="max-h-[520px] divide-y divide-white/[0.045] overflow-y-auto scroll-thin">
-                  {filtered.map((repo) => {
+                  {filtered.map(({ repo, username }) => {
                     const isLinked = connectedNames.has(repo.fullName)
                     return (
                       <div key={repo.id} className="flex items-center gap-3 px-3.5 py-2.5 hover:bg-white/[0.022]">
@@ -529,6 +624,7 @@ export default function GitHubPage() {
                             {repo.private && <Lock className="h-2.5 w-2.5 shrink-0 text-muted" />}
                           </div>
                           <p className="mt-0.5 truncate text-[9.5px] text-muted">
+                            {activeAccounts.length > 1 && !accountFilter ? `@${username} · ` : ''}
                             {repo.language ?? 'Unknown language'} · updated {repo.pushedAt ? relativeTime(repo.pushedAt) : '—'}
                           </p>
                         </div>
@@ -683,7 +779,7 @@ export default function GitHubPage() {
           setDisconnecting(true)
           try {
             await actions.disconnectGithub()
-            setRepos(null)
+            setAccountRepos([])
             setDetail(null)
             setDisconnectOpen(false)
             toast.success('GitHub disconnected')

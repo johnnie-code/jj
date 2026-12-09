@@ -167,6 +167,32 @@ async function getToken(admin: ReturnType<typeof adminClient>, userId: string) {
   return data as { access_token: string; scopes: string[]; github_username: string }
 }
 
+/**
+ * GitHub is connected per member. The caller may read the other member's
+ * repositories, but only if both are in the same workspace: the request is
+ * checked against workspace_members before their token is used.
+ */
+async function tokenFor(
+  admin: ReturnType<typeof adminClient>,
+  requesterId: string,
+  ownerId: unknown,
+): Promise<{ access_token: string; scopes: string[]; github_username: string }> {
+  const requested = typeof ownerId === 'string' && ownerId ? ownerId : requesterId
+  if (requested === requesterId) return getToken(admin, requesterId)
+
+  const mine = await workspaceFor(admin, requesterId)
+  const { data: theirs, error } = await admin
+    .from('workspace_members')
+    .select('workspace_id')
+    .eq('user_id', requested)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  if (!theirs?.workspace_id || theirs.workspace_id !== mine) {
+    throw new Error('That GitHub account belongs to someone outside this workspace.')
+  }
+  return getToken(admin, requested)
+}
+
 async function workspaceFor(admin: ReturnType<typeof adminClient>, userId: string) {
   const { data, error } = await admin
     .from('workspace_members')
@@ -265,6 +291,7 @@ Deno.serve(async (req) => {
         oauthConfigured: OAUTH_CONFIGURED,
         connected: Boolean(stored?.github_username),
         username: stored?.github_username ?? null,
+        userId: user.id,
       })
     }
 
@@ -336,19 +363,19 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'repos') {
-      const token = await getToken(admin, user.id)
+      const token = await tokenFor(admin, user.id, payload.ownerId)
       const response = await github(
         '/user/repos?per_page=100&sort=pushed&direction=desc&affiliation=owner,collaborator,organization_member',
         token.access_token,
       )
       const repos = (await response.json()) as Record<string, unknown>[]
-      return json({ repos: repos.map(mapRepo) })
+      return json({ repos: repos.map(mapRepo), username: token.github_username })
     }
 
     if (action === 'repo-detail') {
       const fullName = typeof payload.fullName === 'string' ? payload.fullName : ''
       if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) return fail('A valid owner/repository name is required.')
-      const token = await getToken(admin, user.id)
+      const token = await tokenFor(admin, user.id, payload.ownerId)
 
       const repoResponse = await github(`/repos/${fullName}`, token.access_token)
       const repo = (await repoResponse.json()) as Record<string, unknown>

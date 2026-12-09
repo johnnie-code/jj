@@ -536,39 +536,43 @@ export default function SettingsPage() {
                 <Github className="h-4 w-4 text-muted" />
               </div>
 
-              {data.connections.length === 0 ? (
-                <div className="mt-4 rounded-[12px] border border-dashed border-white/[0.1] p-5 text-center">
-                  <Github className="mx-auto h-5 w-5 text-muted" />
-                  <p className="mt-2 text-[11.5px] font-medium text-ink">No account connected.</p>
-                  <p className="mx-auto mt-1 max-w-[380px] text-[10px] leading-4 text-muted">
-                    Connect a GitHub account to browse repositories and link them to projects.
-                  </p>
-                  <Button size="sm" variant="secondary" className="mt-3" onClick={() => (window.location.href = '/github')} icon={<Github className="h-3 w-3" />}>
-                    Open GitHub integration
-                  </Button>
-                </div>
-              ) : (
-                <div className="mt-4 space-y-2">
-                  {data.connections.map((connection) => {
-                    const profile = profileById(connection.userId)
-                    return (
-                      <div key={connection.id} className="flex items-center gap-3 rounded-[12px] border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
-                        <Avatar src={connection.avatarUrl} name={connection.githubUsername} size={32} />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[11.5px] font-medium text-ink">@{connection.githubUsername}</p>
-                          <p className="truncate text-[9.5px] text-muted">
-                            {profile ? `${profile.displayName} · ` : ''}{connection.scopes.join(', ') || 'default scopes'}
-                          </p>
-                        </div>
-                        <Badge tone="success" dot>Active</Badge>
-                      </div>
-                    )
-                  })}
-                  <Link to="/github" className="mt-2 inline-flex items-center gap-1 text-[10.5px] text-sub hover:text-ink">
-                    Manage repositories →
-                  </Link>
-                </div>
+              {data.connections.length === 0 && (
+                <p className="mt-3 rounded-[12px] border border-dashed border-white/[0.1] px-4 py-3 text-[10px] leading-4 text-muted">
+                  Neither account is connected yet. Each member connects their own GitHub account from the GitHub page,
+                  and repositories from both appear in the workspace.
+                </p>
               )}
+
+              <div className="mt-4 space-y-2">
+                {data.members.map((member) => {
+                  const profile = profileById(member.userId)
+                  const connection = data.connections.find((entry) => entry.userId === member.userId) ?? null
+                  return (
+                    <div key={member.id} className="flex items-center gap-3 rounded-[12px] border border-white/[0.06] bg-white/[0.02] px-3 py-2.5">
+                      <Avatar
+                        src={connection?.avatarUrl ?? profile?.avatarUrl ?? null}
+                        name={connection?.githubUsername ?? profile?.displayName ?? 'Member'}
+                        size={32}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[11.5px] font-medium text-ink">
+                          {profile?.displayName ?? 'Member'}
+                          {member.userId === viewer.id && <span className="ml-1.5 text-[9.5px] font-normal text-muted">(you)</span>}
+                        </p>
+                        <p className="truncate text-[9.5px] text-muted">
+                          {connection
+                            ? `@${connection.githubUsername} · ${connection.scopes.join(', ') || 'default scopes'}`
+                            : 'No GitHub account connected'}
+                        </p>
+                      </div>
+                      {connection ? <Badge tone="success" dot>Active</Badge> : <Badge tone="muted">Not connected</Badge>}
+                    </div>
+                  )
+                })}
+                <Link to="/github" className="mt-2 inline-flex items-center gap-1 text-[10.5px] text-sub hover:text-ink">
+                  Manage repositories →
+                </Link>
+              </div>
             </div>
           )}
 

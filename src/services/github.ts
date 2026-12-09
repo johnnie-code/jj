@@ -81,6 +81,7 @@ export interface GithubStatus {
   oauthConfigured: boolean
   connected: boolean
   username: string | null
+  userId?: string
 }
 
 const OAUTH_STATE_KEY = 'jj.github.oauth.state'
@@ -133,13 +134,21 @@ export async function completeGithubOAuth(code: string, state?: string): Promise
   }
 }
 
-export async function listGithubRepos(): Promise<GithubRepoSummary[]> {
-  const result = await adapter.invokeGithub<{ repos: GithubRepoSummary[] }>('repos')
+/**
+ * Each member connects their own account, so the repository list is read per
+ * account. Omitting `ownerId` reads the caller's own token; passing the other
+ * member's id reads theirs, which the edge function allows only inside the
+ * same workspace.
+ */
+export async function listGithubRepos(ownerId?: string): Promise<GithubRepoSummary[]> {
+  const result = await adapter.invokeGithub<{ repos: GithubRepoSummary[]; username?: string }>('repos', {
+    ownerId: ownerId ?? null,
+  })
   return result.repos ?? []
 }
 
-export async function fetchGithubRepoDetail(fullName: string): Promise<GithubRepoDetail> {
-  return adapter.invokeGithub<GithubRepoDetail>('repo-detail', { fullName })
+export async function fetchGithubRepoDetail(fullName: string, ownerId?: string): Promise<GithubRepoDetail> {
+  return adapter.invokeGithub<GithubRepoDetail>('repo-detail', { fullName, ownerId: ownerId ?? null })
 }
 
 export async function disconnectGithub(ctx: ActionContext, connectionId: string | null) {
