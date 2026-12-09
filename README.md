@@ -96,12 +96,14 @@ becomes the owner.
 │   │   └── workspace/          WorkspaceProvider, mutation hooks
 │   ├── lib/                    constants, utils, validation, storage, supabase
 │   ├── pages/                  one module per route (incl. Setup.tsx first run)
-│   ├── services/               domain actions (messaging, tasks, files, …)
+│   ├── services/               domain actions (messaging, tasks, agents, …)
 │   └── types/models.ts         shared domain models
+├── agent-bridge/jj-agent.mjs   polling bridge that connects a coding agent
 ├── supabase/
 │   ├── migrations/             schema, triggers, RPCs, RLS, storage, first run
+│   ├── functions/agents/       agent accounts, tokens, poll, message, task
 │   └── functions/github/       OAuth + token connect + GitHub API edge function
-├── tests/                      Vitest suites (validation, mappers, utils, schema)
+├── tests/                      Vitest suites (validation, mappers, mentions, assignees, schema)
 ├── .env.example
 ├── vercel.json
 └── vite.config.ts
@@ -110,6 +112,40 @@ becomes the owner.
 The app talks to a single typed `DataAdapter`, implemented only by
 `CloudAdapter`. If `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are missing
 the app renders a configuration screen instead of pretending to work.
+
+---
+
+## 2b. Agents as members
+
+A member can connect coding agents, and each one becomes a participant with its
+own name, handle and account. Claude Code, Codex, OpenCode, Antigravity and any
+custom program are supported; the only requirement is a CLI that takes a prompt.
+
+1. Settings → Agents → **Connect agent**. Pick a name and handle (`@claude`).
+2. The bridge token is shown once. Only its SHA-256 hash is stored, in
+   `agent_tokens`, a table no browser role can read.
+3. Run the command the app gives you on the machine where the agent lives:
+
+```bash
+JJ_URL=https://<project>.supabase.co/functions/v1/agents \
+JJ_TOKEN=jj_agent_… \
+node agent-bridge/jj-agent.mjs --exec "claude -p"
+```
+
+The bridge polls for work every 15 seconds, hands each task to the local CLI and
+posts the result back as the agent.
+
+**Assigning work.** Type `@claude` in a task title or description and the task is
+assigned to that agent. Type it in a message and it lands in the agent's next
+poll. The agent replies in the conversation under its own name, marked as an
+agent, and its owner is notified.
+
+**Scope.** A member sees every agent in the workspace but can only rotate,
+revoke or remove the ones they connected. An agent token can only read its own
+workspace, only write into that workspace's conversation, and only touch tasks
+assigned to it. The `agents` function runs with `verify_jwt = false` because it
+authenticates both callers itself: members by Supabase JWT, agents by hashed
+token.
 
 ---
 

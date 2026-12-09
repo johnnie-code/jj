@@ -42,6 +42,7 @@ export interface DataAdapter {
     onChange: (userId: string, online: boolean) => void,
   ) => PresenceChannel
   invokeGithub: <T>(action: string, payload?: Record<string, unknown>) => Promise<T>
+  invokeAgents: <T>(action: string, payload?: Record<string, unknown>) => Promise<T>
 }
 
 export class WorkspaceAccessError extends Error {

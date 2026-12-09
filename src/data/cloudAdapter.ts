@@ -22,6 +22,7 @@ const REALTIME_TABLES = [
   'activity_logs',
   'repositories',
   'github_connections',
+  'agents',
   'notes',
   'project_comments',
   'workspace_members',
@@ -91,6 +92,7 @@ export class CloudAdapter implements DataAdapter {
       attachments,
       invitations,
       conversations,
+      agents,
     ] = await Promise.all([
       sb.from('workspaces').select('*').eq('id', workspaceId).single(),
       selectWorkspaceRows('workspace_members', workspaceId),
@@ -112,6 +114,7 @@ export class CloudAdapter implements DataAdapter {
       selectWorkspaceRows('message_attachments', workspaceId),
       selectWorkspaceRows('invitations', workspaceId),
       selectWorkspaceRows('conversations', workspaceId),
+      selectWorkspaceRows('agents', workspaceId),
     ])
 
     if (workspaceRes.error) throw new Error(workspaceRes.error.message)
@@ -161,6 +164,7 @@ export class CloudAdapter implements DataAdapter {
       activity: activity as unknown as WorkspaceData['activity'],
       repositories: repositories as unknown as WorkspaceData['repositories'],
       connections: connections as unknown as WorkspaceData['connections'],
+      agents: agents as unknown as WorkspaceData['agents'],
       notes: notes as unknown as WorkspaceData['notes'],
       comments: comments as unknown as WorkspaceData['comments'],
     }
@@ -301,8 +305,20 @@ export class CloudAdapter implements DataAdapter {
     }
   }
 
+  async invokeAgents<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return this.invokeFunction<T>('agents', action, payload)
+  }
+
   async invokeGithub<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
-    const { data, error } = await client().functions.invoke('github', {
+    return this.invokeFunction<T>('github', action, payload)
+  }
+
+  private async invokeFunction<T>(
+    name: string,
+    action: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<T> {
+    const { data, error } = await client().functions.invoke(name, {
       body: { action, ...payload },
     })
     if (error) {
